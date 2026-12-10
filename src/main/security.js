@@ -6,8 +6,14 @@ const { app, webContents: WebContents } = require('electron');
 const { expandPermission, decide, combine } = require('./policy');
 const { safeURL, isLocalHost, isIpLiteral, hostOf, originOf } = require('./url');
 
-const FIREFOX_VERSION = Math.max(140, Number(String(process.versions.chrome || '152').split('.')[0]));
-const SIGNIN_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:${FIREFOX_VERSION}.0) Gecko/20100101 Firefox/${FIREFOX_VERSION}.0`;
+// Google sign-in refuses browsers it doesn't recognise. On its sign-in pages we
+// are "Google Chrome" of exactly our engine's version: Google compares the claimed
+// version with what the engine can do (a newer claim, or a Firefox disguise, is refused).
+const CHROME_FULL = String(process.versions.chrome || '152.0.0.0');
+const CHROME_MAJOR = CHROME_FULL.split('.')[0];
+const SIGNIN_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR}.0.0.0 Safari/537.36`;
+const SIGNIN_CH_UA = `"Google Chrome";v="${CHROME_MAJOR}", "Not/A)Brand";v="8", "Chromium";v="${CHROME_MAJOR}"`;
+const SIGNIN_CH_UA_FULL = `"Google Chrome";v="${CHROME_FULL}", "Not/A)Brand";v="8.0.0.0", "Chromium";v="${CHROME_FULL}"`;
 
 /** Google account sign-in pages (where embedded Chromium browsers are refused). */
 function isGoogleSignIn(url) {
@@ -161,10 +167,12 @@ function installRequestPipeline(ses, ctl) {
     const requestHeaders = { ...details.requestHeaders };
     if (gpc) requestHeaders['Sec-GPC'] = '1';
     if (signin) {
-      // Google blocks sign-in from Chromium-based embedded browsers; on its
-      // sign-in pages only, we present ourselves as Firefox (like Min Browser).
+      // Google blocks sign-in from browsers it doesn't know: on its sign-in pages
+      // only, the brand list says Google Chrome (see SIGNIN_USER_AGENT).
       for (const k of Object.keys(requestHeaders)) {
-        if (/^user-agent$/i.test(k) || /^sec-ch-ua/i.test(k)) delete requestHeaders[k];
+        if (/^user-agent$/i.test(k)) delete requestHeaders[k];
+        else if (/^sec-ch-ua$/i.test(k)) requestHeaders[k] = SIGNIN_CH_UA;
+        else if (/^sec-ch-ua-full-version-list$/i.test(k)) requestHeaders[k] = SIGNIN_CH_UA_FULL;
       }
       requestHeaders['User-Agent'] = SIGNIN_USER_AGENT;
     }

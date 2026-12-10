@@ -1070,11 +1070,28 @@ async function run(ctl) {
         ws.close({ force: true });
         w.activateTab(tab.id);
       }
-      // --- Google sign-in: presented as Firefox only on accounts.google.com
-      tab.load('https://accounts.google.com/');
+      // --- Google sign-in: "Google Chrome" of our engine's version, only on accounts.google.com
+      tab.load('https://accounts.google.com/ServiceLogin?hl=tr&continue=https://www.youtube.com/');
       await loaded(tab, 20000);
-      const gua = await tab.wc.executeJavaScript('({ ua: navigator.userAgent, data: typeof navigator.userAgentData })');
-      ok('Google giriş sayfasında Firefox kimliği (giriş engeli aşılır)', /Firefox\/\d+/.test(gua.ua) && gua.data === 'undefined', gua.ua + ' / userAgentData: ' + gua.data);
+      await sleep(2500);
+      const gua = await tab.wc.executeJavaScript("({ ua: navigator.userAgent, brands: navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand).join(',') : '' })");
+      ok('Google giriş sayfasında Google Chrome kimliği (motorun kendi sürümüyle)', new RegExp('Chrome/' + process.versions.chrome.split('.')[0] + '\\.').test(gua.ua) && /Google Chrome/.test(gua.brands), gua.ua + ' / ' + gua.brands);
+      {
+        // the real check: Google takes the e-mail step instead of "this browser may not be secure"
+        const box = await tab.wc.executeJavaScript("(() => { const i = document.querySelector('input[type=email], input[name=identifier]'); if (!i) return null; const r = i.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()");
+        let verdict = 'giriş kutusu yok';
+        if (box) {
+          tab.wc.focus();
+          for (const type of ['mouseDown', 'mouseUp']) tab.wc.sendInputEvent({ type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+          await sleep(300);
+          for (const ch of 'techin.deneme.kontrol.9271@gmail.com') tab.wc.sendInputEvent({ type: 'char', keyCode: ch });
+          await sleep(300);
+          tab.wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+          tab.wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+          verdict = (await waitFor(() => (/\/rejected/.test(tab.wc.getURL()) ? 'reddedildi' : /bulunamad|find your/i.test(tab.wc.getURL()) ? 'ok' : null), 9000, 300)) || (await tab.wc.executeJavaScript('/bulunamad|couldn.t find|password|şifre|parola/i.test(document.body.innerText) ? "ok" : "?"'));
+        }
+        ok('Google girişi engellenmiyor ("Bu tarayıcı güvenli olmayabilir" çıkmıyor)', verdict === 'ok', verdict + ' ' + tab.wc.getURL().slice(0, 60));
+      }
       tab.load('https://example.com/');
       await loaded(tab, 20000);
       const back = await tab.wc.executeJavaScript('navigator.userAgent');

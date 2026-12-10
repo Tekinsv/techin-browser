@@ -20,24 +20,44 @@ function inMain(func, ...args) {
 }
 
 // ------------------------------------------------------------ 1) Google sign-in identity
+// Google refuses sign-in from browsers it doesn't recognise. On its sign-in pages
+// we look like Google Chrome of exactly our engine's version (brand list, the
+// window.chrome members Chrome has); a newer version or a Firefox disguise is
+// refused, because Google checks the claim against what the engine can do.
+// The request headers say the same (src/main/security.js).
 if (/^accounts\.(google|youtube)\.[a-z.]+$/.test(location.hostname)) {
-  const v = Math.max(140, parseInt((process.versions && process.versions.chrome) || '152', 10));
-  const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:${v}.0) Gecko/20100101 Firefox/${v}.0`;
-  inMain((ua) => {
-    const def = (obj, k, val) => {
+  inMain((V) => {
+    const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${V}.0.0.0 Safari/537.36`;
+    const brands = [
+      { brand: 'Google Chrome', version: V },
+      { brand: 'Not/A)Brand', version: '8' },
+      { brand: 'Chromium', version: V }
+    ];
+    const full = brands.map((b) => ({ brand: b.brand, version: b.brand === 'Not/A)Brand' ? '8.0.0.0' : `${V}.0.0.0` }));
+    const get = (obj, k, fn) => {
       try {
-        Object.defineProperty(obj, k, { get: () => val, configurable: true });
+        Object.defineProperty(obj, k, { get: fn, configurable: true });
       } catch (e) {}
     };
-    def(Navigator.prototype, 'userAgent', ua);
-    def(Navigator.prototype, 'appVersion', '5.0 (Windows)');
-    def(Navigator.prototype, 'vendor', '');
-    def(Navigator.prototype, 'productSub', '20100101');
-    def(Navigator.prototype, 'userAgentData', undefined);
-    try {
-      delete window.chrome;
-    } catch (e) {}
-  }, ua);
+    get(Navigator.prototype, 'userAgent', () => ua);
+    get(Navigator.prototype, 'appVersion', () => ua.slice(8));
+    if (typeof NavigatorUAData !== 'undefined') {
+      const P = NavigatorUAData.prototype;
+      get(P, 'brands', () => brands.map((b) => ({ ...b })));
+      const hev = P.getHighEntropyValues;
+      P.getHighEntropyValues = function (hints) {
+        return hev.call(this, hints).then((v) => ({ ...v, brands: brands.map((b) => ({ ...b })), ...(v.fullVersionList ? { fullVersionList: full.map((b) => ({ ...b })) } : {}), ...(v.uaFullVersion ? { uaFullVersion: `${V}.0.0.0` } : {}) }));
+      };
+      const toJSON = P.toJSON;
+      if (toJSON) P.toJSON = function () { return { ...toJSON.call(this), brands: brands.map((b) => ({ ...b })) }; };
+    }
+    // Google Chrome's own window.chrome members
+    const c = (window.chrome = window.chrome || {});
+    if (!c.app) c.app = { isInstalled: false, InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' }, RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' }, getDetails: () => null, getIsInstalled: () => false, runningState: () => 'cannot_run' };
+    const t0 = performance.timeOrigin / 1000;
+    if (!c.csi) c.csi = () => ({ startE: Math.round(performance.timeOrigin), onloadT: Math.round(performance.timeOrigin + performance.now()), pageT: performance.now(), tran: 15 });
+    if (!c.loadTimes) c.loadTimes = () => ({ requestTime: t0, startLoadTime: t0, commitLoadTime: t0 + 0.05, finishDocumentLoadTime: t0 + 0.2, finishLoadTime: t0 + 0.3, firstPaintTime: t0 + 0.1, firstPaintAfterLoadTime: 0, navigationType: 'Other', wasFetchedViaSpdy: true, wasNpnNegotiated: true, npnNegotiatedProtocol: 'h2', wasAlternateProtocolAvailable: false, connectionInfo: 'h2' });
+  }, String(parseInt((process.versions && process.versions.chrome) || '152', 10)));
 }
 
 // ------------------------------------------------------------ 2) no passkey pop-ups
